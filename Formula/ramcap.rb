@@ -1,7 +1,7 @@
 class Ramcap < Formula
   desc "Run a command with a memory cap that covers everything it starts"
   homepage "https://github.com/SauravKanchan/ramcap"
-  url "https://github.com/SauravKanchan/ramcap/releases/download/v0.0.1/ramcap-macos-arm64.tar.gz"
+  url "https://github.com/SauravKanchan/ramcap/releases/download/v0.1.0/ramcap-macos-arm64.tar.gz"
   sha256 "5c4337c4305dd593fb84cccb84b68b8eeef3920eca0c05beb475d9c902225e62"
   license "MIT"
 
