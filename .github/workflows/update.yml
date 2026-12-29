@@ -1,0 +1,105 @@
+name: Update ramcap
+
+# Looks for a new ramcap release, tests it, and opens a pull request. It never merges.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: update
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.update.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Update the formula
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(./update.sh)
+          if [ -z "$version" ]; then
+            echo "The formula is up to date."
+            exit
+          fi
+          # Pull requests from forks do not count, since anyone can open those.
+          count=$(gh pr list --head "ramcap-$version" --state all --json isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | length')
+          if [ "$count" != 0 ]; then
+            echo "ramcap $version already has a pull request."
+            exit
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.update.outputs.version
+        with:
+          name: formula
+          path: Formula/ramcap.rb
+
+  # Runs the downloaded program, so it has no write access.
+  test:
+    if: needs.check.outputs.version
+    needs: check
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formula
+
+      - name: Install and test
+        run: |
+          tap="$(brew --repository)/Library/Taps/sauravkanchan/homebrew-tap"
+          mkdir -p "$tap/Formula"
+          cp ramcap.rb "$tap/Formula/"
+          brew install sauravkanchan/tap/ramcap
+          brew test sauravkanchan/tap/ramcap
+
+  pull-request:
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formula
+          path: Formula
+
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "ramcap-$VERSION"
+          git commit -am "Update ramcap to $VERSION"
+          git push origin "ramcap-$VERSION"
+          gh pr create --base main --head "ramcap-$VERSION" --title "Update ramcap to $VERSION" \
+            --body "Release: https://github.com/SauravKanchan/ramcap/releases/tag/v$VERSION
+
+          The checksum matches the release, and installing and testing the formula worked in [this run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)." || {
+            # So that the next run can try again.
+            git push origin --delete "ramcap-$VERSION"
+            exit 1
+          }
